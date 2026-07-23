@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>电子签名</title>
+<style>
+  :root {
+    --bg: #f0f0f0;
+    --card: #ffffff;
+    --text: #333;
+    --muted: #888;
+    --radius: 10px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: var(--bg);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    padding: 16px;
+    touch-action: manipulation;
+  }
+  .app {
+    width: 100%;
+    max-width: 500px;
+    background: var(--card);
+    border-radius: 16px;
+    padding: 24px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+  }
+  h1 {
+    text-align: center;
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--text);
+    margin-bottom: 16px;
+  }
+
+  /* Canvas wrapper — checkerboard shows transparency */
+  .canvas-wrapper {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 3 / 1;
+    border: 2px dashed #d0d0d0;
+    border-radius: var(--radius);
+    overflow: hidden;
+    background-image:
+      linear-gradient(45deg, #e8e8e8 25%, transparent 25%),
+      linear-gradient(-45deg, #e8e8e8 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #e8e8e8 75%),
+      linear-gradient(-45deg, transparent 75%, #e8e8e8 75%);
+    background-size: 16px 16px;
+    background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+    cursor: crosshair;
+    touch-action: none;
+  }
+  .canvas-wrapper canvas {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  /* Toolbar */
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin-top: 16px;
+    flex-wrap: wrap;
+  }
+  .color-group {
+    display: flex;
+    gap: 6px;
+  }
+  .color-btn {
+    width: 28px; height: 28px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    cursor: pointer;
+    transition: transform 0.15s, border-color 0.15s;
+  }
+  .color-btn:hover { transform: scale(1.15); }
+  .color-btn.active { border-color: #333; transform: scale(1.1); }
+  .color-black  { background: #000000; }
+  .color-blue   { background: #2563eb; }
+  .color-red    { background: #dc2626; }
+  .color-green  { background: #16a34a; }
+
+  .divider {
+    width: 1px; height: 24px;
+    background: #ddd;
+  }
+  .size-group {
+    display: flex;
+    gap: 4px;
+  }
+  .size-btn {
+    padding: 6px 12px;
+    border: 1px solid #ddd;
+    border-radius: 6px;
+    background: #fff;
+    font-size: 13px;
+    cursor: pointer;
+    transition: all 0.15s;
+    color: var(--text);
+  }
+  .size-btn:hover { background: #f5f5f5; }
+  .size-btn.active { background: #333; color: #fff; border-color: #333; }
+
+  /* Action buttons */
+  .actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 16px;
+    justify-content: center;
+  }
+  .actions button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 18px;
+    border-radius: var(--radius);
+    font-size: 14px;
+    cursor: pointer;
+    border: 1px solid #ddd;
+    background: #fff;
+    color: var(--text);
+    transition: all 0.15s;
+  }
+  .actions button:hover { background: #f5f5f5; }
+  .actions button:active { transform: scale(0.97); }
+  .btn-export {
+    background: #1a1a1a !important;
+    color: #fff !important;
+    border-color: #1a1a1a !important;
+  }
+  .btn-export:hover { background: #333 !important; }
+
+  .hint {
+    text-align: center;
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 10px;
+  }
+</style>
+</head>
+<body>
+
+<div class="app">
+  <h1>✍️ 电子签名</h1>
+
+  <div class="canvas-wrapper" id="canvas-wrapper">
+    <canvas id="sig-canvas"></canvas>
+  </div>
+
+  <div class="toolbar">
+    <div class="color-group" id="color-group">
+      <button class="color-btn color-black active" data-color="#000000"></button>
+      <button class="color-btn color-blue" data-color="#2563eb"></button>
+      <button class="color-btn color-red" data-color="#dc2626"></button>
+      <button class="color-btn color-green" data-color="#16a34a"></button>
+    </div>
+    <div class="divider"></div>
+    <div class="size-group" id="size-group">
+      <button class="size-btn" data-size="2">细</button>
+      <button class="size-btn active" data-size="4">中</button>
+      <button class="size-btn" data-size="7">粗</button>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button id="btn-undo">↩️ 撤销</button>
+    <button id="btn-clear">🧹 清空</button>
+    <button id="btn-export" class="btn-export">💾 导出 PNG</button>
+  </div>
+
+  <div class="hint">在框内签名 · 导出为透明背景图片</div>
+</div>
+
+<script>
+(function () {
+  var wrapper = document.getElementById('canvas-wrapper');
+  var canvas = document.getElementById('sig-canvas');
+  var ctx = canvas.getContext('2d');
+
+  // --- State ---
+  var penColor = '#000000';
+  var penSize = 4;
+  var isDrawing = false;
+  var history = [];      // stack of ImageData snapshots
+  var maxHistory = 50;
+
+  // --- Canvas setup ---
+  function resizeCanvas() {
+    var rect = wrapper.getBoundingClientRect();
+    var dpr = window.devicePixelRatio || 1;
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.scale(dpr, dpr);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    saveState();
+  }
+
+  // --- History ---
+  function saveState() {
+    history.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+    if (history.length > maxHistory) history.shift();
+  }
+
+  function undo() {
+    if (history.length <= 1) {
+      // Clear to transparent if only initial state remains
+      ctx.clearRect(0, 0, canvas.width / (window.devicePixelRatio || 1), canvas.height / (window.devicePixelRatio || 1));
+      return;
+    }
+    history.pop();
+    var prev = history[history.length - 1];
+    ctx.putImageData(prev, 0, 0);
+  }
+
+  function clearCanvas() {
+    ctx.clearRect(0, 0, canvas.width / (window.devicePixelRatio || 1), canvas.height / (window.devicePixelRatio || 1));
+    history = [];
+    saveState();
+  }
+
+  // --- Drawing ---
+  function getPos(e) {
+    var rect = canvas.getBoundingClientRect();
+    var clientX, clientY;
+    if (e.touches && e.touches.length > 0) {
+      clientX = e.touches[0].clientX;
+      clientY = e.touches[0].clientY;
+    } else if (e.changedTouches && e.changedTouches.length > 0) {
+      clientX = e.changedTouches[0].clientX;
+      clientY = e.changedTouches[0].clientY;
+    } else {
+      clientX = e.clientX;
+      clientY = e.clientY;
+    }
+    return {
+      x: clientX - rect.left,
+      y: clientY - rect.top
+    };
+  }
+
+  function startDraw(e) {
+    e.preventDefault();
+    isDrawing = true;
+    var pos = getPos(e);
+    ctx.strokeStyle = penColor;
+    ctx.lineWidth = penSize;
+    ctx.beginPath();
+    ctx.moveTo(pos.x, pos.y);
+  }
+
+  function moveDraw(e) {
+    if (!isDrawing) return;
+    e.preventDefault();
+    var pos = getPos(e);
+    ctx.lineTo(pos.x, pos.y);
+    ctx.stroke();
+  }
+
+  function endDraw(e) {
+    if (!isDrawing) return;
+    e.preventDefault();
+    isDrawing = false;
+    ctx.closePath();
+    saveState();
+  }
+
+  // --- Events ---
+  canvas.addEventListener('mousedown', startDraw);
+  canvas.addEventListener('mousemove', moveDraw);
+  canvas.addEventListener('mouseup', endDraw);
+  canvas.addEventListener('mouseleave', endDraw);
+
+  canvas.addEventListener('touchstart', startDraw, { passive: false });
+  canvas.addEventListener('touchmove', moveDraw, { passive: false });
+  canvas.addEventListener('touchend', endDraw);
+  canvas.addEventListener('touchcancel', endDraw);
+
+  window.addEventListener('resize', resizeCanvas);
+
+  // --- Toolbar ---
+  document.getElementById('color-group').addEventListener('click', function (e) {
+    var btn = e.target.closest('.color-btn');
+    if (!btn) return;
+    penColor = btn.getAttribute('data-color');
+    document.querySelectorAll('.color-btn').forEach(function (b) { b.classList.remove('active'); });
+    btn.classList.add('active');
+  });
+
+  document.getElementById('size-group').addEventListener('click', function (e) {
+    var btn = e.target.closest('.size-btn');
+    if (!btn) return;
+    penSize = parseInt(btn.getAttribute('data-size'), 10);
+    document.querySelectorAll('.size-btn').forEach(function (b) { b.classList.remove('active'); });
+    btn.classList.add('active');
+  });
+
+  // --- Actions ---
+  document.getElementById('btn-undo').addEventListener('click', undo);
+  document.getElementById('btn-clear').addEventListener('click', clearCanvas);
+  document.getElementById('btn-export').addEventListener('click', function () {
+    // Create a temp canvas at actual pixel resolution for export
+    var exportCanvas = document.createElement('canvas');
+    exportCanvas.width = canvas.width;
+    exportCanvas.height = canvas.height;
+    var exportCtx = exportCanvas.getContext('2d');
+    exportCtx.drawImage(canvas, 0, 0);
+
+    exportCanvas.toBlob(function (blob) {
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'signature-' + Date.now() + '.png';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 'image/png');
+  });
+
+  // --- Init ---
+  resizeCanvas();
+})();
+</script>
+
+</body>
+</html>
